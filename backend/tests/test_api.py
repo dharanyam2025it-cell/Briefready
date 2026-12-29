@@ -255,3 +255,22 @@ def test_full_crud_stats_edit_and_pdf_export(client: TestClient):
     assert del_res.status_code == 204
     assert client.get(f"/api/analyses/{aid}").status_code == 404
     assert client.get("/api/dashboard/stats").json()["total_requests"] == 0
+
+
+def test_spa_fallback_and_unknown_api_404(client: TestClient):
+    # Unknown API routes must still return 404 JSON, never HTML
+    api_404 = client.get("/api/does-not-exist")
+    assert api_404.status_code == 404
+    assert api_404.json()["detail"] == "Not Found"
+
+    # Root route serves index.html when frontend/dist exists (or JSON status otherwise)
+    root = client.get("/")
+    assert root.status_code == 200
+    content_type = root.headers.get("content-type", "")
+    assert "text/html" in content_type or "application/json" in content_type
+
+    # Client-side route falls back cleanly to SPA HTML when built
+    spa = client.get("/dashboard")
+    assert spa.status_code in (200, 404)
+    if spa.status_code == 200:
+        assert "BriefReady" in spa.text

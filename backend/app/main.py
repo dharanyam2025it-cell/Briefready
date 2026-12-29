@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .config import PROVIDER_ENV_KEYS, get_allowed_origins, get_llm_config
 from .database import (
@@ -171,3 +173,43 @@ def export_analysis_pdf(analysis_id: str):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# Single-service deployment: serve built React frontend (frontend/dist)
+# ---------------------------------------------------------------------------
+FRONTEND_DIST_DIR = (Path(__file__).resolve().parent.parent.parent / "frontend" / "dist").resolve()
+FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+
+if FRONTEND_ASSETS_DIR.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_ASSETS_DIR)), name="assets")
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_frontend(full_path: str):
+    # Never swallow unknown API routes with index.html
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if not index_file.is_file():
+        if full_path == "":
+            return {
+                "service": "BriefReady API",
+                "status": "ok",
+                "docs": "/docs",
+                "health": "/api/health",
+                "frontend_built": False,
+            }
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    if full_path:
+        candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+        try:
+            candidate.relative_to(FRONTEND_DIST_DIR)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not Found")
+        if candidate.is_file():
+            return FileResponse(candidate)
+
+    return FileResponse(index_file)
